@@ -5,6 +5,8 @@
 [![CI](https://github.com/yaleksandr89/go-project-skeleton/actions/workflows/ci.yml/badge.svg)](https://github.com/yaleksandr89/go-project-skeleton/actions/workflows/ci.yml)
 [![License](https://img.shields.io/badge/license-MIT-brightgreen?style=flat-square)](../../../LICENSE)
 
+![Titelseite der Go-Projektvorlage](../../assets/go-project-skeleton-readme-cover.png)
+
 ## Sprache auswählen
 
 | Русский | English | Español | 中文 | Français | Deutsch |
