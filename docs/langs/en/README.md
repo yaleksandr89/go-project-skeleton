@@ -63,6 +63,40 @@ go build ./...
 
 `example.Repeat(value, count)` repeats a string 0 to 10 times inclusive. Counts outside that range return an empty string and an error. This is a replaceable example, not project domain logic.
 
+Run the demonstration from the repository root. The first argument is the string; the second is the repetition count.
+
+```bash
+# Repeat the string three times
+go run ./examples/repeat "Hi" 3
+```
+
+```text
+HiHiHi
+```
+
+```bash
+# Repeat the string nine times
+go run ./examples/repeat "Hi" 9
+```
+
+```text
+HiHiHiHiHiHiHiHiHi
+```
+
+```bash
+# Check an out-of-range count
+go run ./examples/repeat "Hi" 99
+```
+
+Expected error (exit code 1):
+
+```text
+Error: count must be between 0 and 10
+exit status 1
+```
+
+Without exactly two arguments, the program prints `Usage: repeat <value> <count>`. If the count is not an integer, it prints `Error: count must be an integer`. Both cases exit with code 1.
+
 ```bash
 # Check the example
 go test ./example -run TestRepeat -v

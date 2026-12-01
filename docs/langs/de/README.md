@@ -63,6 +63,40 @@ go build ./...
 
 `example.Repeat(value, count)` wiederholt einen String 0 bis 10 Mal einschließlich. Außerhalb des Bereichs liefert die Funktion einen leeren String und einen Fehler. Das Beispiel ist austauschbar und keine Fachlogik.
 
+Führen Sie das Beispiel im Stammverzeichnis des Repositorys aus. Das erste Argument ist der String, das zweite die Anzahl der Wiederholungen.
+
+```bash
+# Den String dreimal wiederholen
+go run ./examples/repeat "Hi" 3
+```
+
+```text
+HiHiHi
+```
+
+```bash
+# Den String neunmal wiederholen
+go run ./examples/repeat "Hi" 9
+```
+
+```text
+HiHiHiHiHiHiHiHiHi
+```
+
+```bash
+# Fehler bei einer Anzahl außerhalb des zulässigen Bereichs prüfen
+go run ./examples/repeat "Hi" 99
+```
+
+Erwartete Fehlermeldung (Exit-Code 1):
+
+```text
+Error: count must be between 0 and 10
+exit status 1
+```
+
+Ohne genau zwei Argumente gibt das Programm `Usage: repeat <value> <count>` aus. Ist die Anzahl keine ganze Zahl, erscheint `Error: count must be an integer`. In beiden Fällen lautet der Exit-Code 1.
+
 ```bash
 # Beispiel prüfen
 go test ./example -run TestRepeat -v

@@ -2,13 +2,13 @@ package main
 
 import (
 	"bufio"
-	"bytes"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
+	"go/parser"
+	"go/token"
 	"io"
 	"os"
 	"path"
@@ -17,20 +17,18 @@ import (
 	"regexp"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"unicode"
 	"unicode/utf8"
 )
 
 const (
-	mapPath        = "tools/initialization-map.json"
 	fundingPath    = ".github/FUNDING.yml"
 	modulePath     = "go.mod"
 	templateOwner  = "yaleksandr89"
 	templateRepo   = "go-project-skeleton"
 	templateModule = "github.com/" + templateOwner + "/" + templateRepo
-	moduleTemplate = "module @@MODULE@@\n\ngo 1.26.0\n"
-	maxMap         = 512 << 10
 	maxFile        = 64 << 10
 	maxDescription = 512
 )
@@ -66,6 +64,7 @@ var replacementPaths = []string{
 	"docs/langs/zh/SECURITY.md",
 	"docs/langs/zh/getting-started.md",
 	"example/repeat_test.go",
+	"examples/repeat/main.go",
 	modulePath,
 }
 
@@ -74,7 +73,7 @@ const usage = `Usage:
   go run ./tools/initializer --help
   go run ./tools/initializer --repo=NAME --description=TEXT [--owner=OWNER] [--display=TITLE] [--branch=BRANCH] [--apply]
 
-Run from the root of a pristine template copy. Omit --apply to preview.
+Run from the root of an uninitialized template copy. Omit --apply to preview.
 Without arguments, enter the values interactively and type yes to apply.
 
   --owner        GitHub owner, up to 39 ASCII letters/digits with single
@@ -104,7 +103,6 @@ var (
 	deviceName     = regexp.MustCompile(`(?i)^(con|prn|aux|nul|com[1-9]|lpt[1-9])$`)
 	majorVersion   = regexp.MustCompile(`^v[0-9]+$`)
 	hexRef         = regexp.MustCompile(`(?i)^([0-9a-f]{40}|[0-9a-f]{64})$`)
-	digestPattern  = regexp.MustCompile(`^[0-9a-f]{64}$`)
 )
 
 type project struct {
@@ -268,7 +266,7 @@ func run(directory string, args []string, stdin io.Reader, stdout io.Writer) (er
 	if err := applyPlan(root, p, plan, root.Rename); err != nil {
 		return err
 	}
-	_, err = fmt.Fprintln(stdout, "Initialization applied.\nReview the changes, then remove the initializer, map and optional cover through Git as described in the getting-started guide.")
+	_, err = fmt.Fprintln(stdout, "Initialization applied.\nReview the changes, then remove the initializer and optional cover through Git as described in the getting-started guide.")
 	return err
 }
 
@@ -370,37 +368,6 @@ func readFile(root *os.Root, name string, limit int) ([]byte, os.FileMode, error
 	return data, actual.Mode().Perm(), nil
 }
 
-// decodeObject preserves exact field names and rejects duplicate keys.
-func decodeObject(data []byte) (map[string]json.RawMessage, error) {
-	decoder := json.NewDecoder(bytes.NewReader(data))
-	if token, err := decoder.Token(); err != nil || token != json.Delim('{') {
-		return nil, errors.New("expected a JSON object")
-	}
-	fields := make(map[string]json.RawMessage)
-	for decoder.More() {
-		token, err := decoder.Token()
-		if err != nil {
-			return nil, err
-		}
-		key := token.(string)
-		if _, exists := fields[key]; exists {
-			return nil, fmt.Errorf("duplicate field %q", key)
-		}
-		var value json.RawMessage
-		if err := decoder.Decode(&value); err != nil {
-			return nil, err
-		}
-		fields[key] = value
-	}
-	if _, err := decoder.Token(); err != nil {
-		return nil, err
-	}
-	if _, err := decoder.Token(); !errors.Is(err, io.EOF) {
-		return nil, errors.New("unexpected data after JSON object")
-	}
-	return fields, nil
-}
-
 func markdown(text string) string {
 	var escaped strings.Builder
 	for _, r := range text {
@@ -431,82 +398,51 @@ type change struct {
 }
 
 type plan struct {
-	mapDigest [sha256.Size]byte
-	changes   []change
+	changes []change
 }
 
-func usableContent(content string) bool {
-	return content != "" && len(content) <= maxFile && utf8.ValidString(content) &&
-		!strings.ContainsRune(content, 0)
+func capture(root *os.Root, name string) (change, string, error) {
+	data, mode, err := readFile(root, name, maxFile)
+	if err != nil {
+		return change{}, "", fmt.Errorf("check %s: %w", name, err)
+	}
+	content := string(data)
+	if !utf8.ValidString(content) || strings.ContainsRune(content, 0) {
+		return change{}, "", fmt.Errorf("%s must contain valid UTF-8 without NUL", name)
+	}
+	return change{name: name, digest: sha256.Sum256(data), mode: mode}, content, nil
 }
 
 func buildPlan(root *os.Root, p project) (plan, error) {
-	originalModule, _, err := readFile(root, modulePath, maxFile)
+	// Check the repeat guard first, even if a previous run removed funding.
+	module, content, err := capture(root, modulePath)
 	if err != nil {
-		return plan{}, fmt.Errorf("check original go.mod: %w", err)
+		return plan{}, err
 	}
-	if string(originalModule) != strings.Replace(moduleTemplate, "@@MODULE@@", templateModule, 1) {
-		return plan{}, errors.New("go.mod is not the pristine template module; use a fresh, uninitialized copy")
-	}
-	data, _, err := readFile(root, mapPath, maxMap)
+	module.content, err = replaceModule(content, p.module())
 	if err != nil {
-		return plan{}, fmt.Errorf("read %s: %w", mapPath, err)
+		return plan{}, err
 	}
-	if !utf8.Valid(data) {
-		return plan{}, fmt.Errorf("%s must contain valid UTF-8", mapPath)
-	}
-	fields, err := decodeObject(data)
-	if err != nil {
-		return plan{}, fmt.Errorf("decode %s: %w", mapPath, err)
-	}
-	var schema int
-	var fundingHash string
-	if len(fields) != 3 || json.Unmarshal(fields["schema"], &schema) != nil || schema != 1 ||
-		json.Unmarshal(fields["fundingSha256"], &fundingHash) != nil || !digestPattern.MatchString(fundingHash) {
-		return plan{}, fmt.Errorf("%s has unexpected schema, fields or funding SHA-256", mapPath)
-	}
-	files, err := decodeObject(fields["files"])
-	if err != nil {
-		return plan{}, fmt.Errorf("decode %s files: %w", mapPath, err)
-	}
-	if len(files) != len(replacementPaths) {
-		return plan{}, fmt.Errorf("%s has an unexpected file set", mapPath)
-	}
-	result := plan{mapDigest: sha256.Sum256(data)}
-	replacer := strings.NewReplacer(
-		"@@GITHUB_URL@@", p.url(),
-		"@@MODULE@@", p.module(),
-		"@@REPO@@", p.repo,
-		"@@BRANCH@@", p.branch,
-		"@@DISPLAY@@", markdown(p.display),
-		"@@DESCRIPTION@@", markdown(p.description),
-	)
+
+	var result plan
 	for _, name := range replacementPaths {
-		entry, err := decodeObject(files[name])
-		if err != nil {
-			return plan{}, fmt.Errorf("invalid or missing map entry for %s: %w", name, err)
+		if name == modulePath {
+			continue
 		}
-		var digest, template string
-		if len(entry) != 2 || json.Unmarshal(entry["sha256"], &digest) != nil ||
-			json.Unmarshal(entry["content"], &template) != nil || !usableContent(template) ||
-			strings.Contains(strings.ToLower(template), templateRepo) || strings.Contains(template, "skeleton-only:") {
-			return plan{}, fmt.Errorf("invalid fields or template content for %s", name)
-		}
-		content := replacer.Replace(template)
-		if !usableContent(content) || strings.Contains(content, "@@") {
-			return plan{}, fmt.Errorf("%s has invalid replacement content or unresolved tokens", name)
-		}
-		if name == modulePath && template != moduleTemplate {
-			return plan{}, errors.New("replacement go.mod must preserve the module template and Go 1.26.0 floor")
-		}
-		target, err := preimage(root, name, digest)
+		target, content, err := capture(root, name)
 		if err != nil {
 			return plan{}, err
 		}
-		target.content = content
+		target.content, err = transform(name, content, p)
+		if err != nil {
+			return plan{}, fmt.Errorf("%s: %w", name, err)
+		}
+		if target.content == content {
+			target.action = preserve
+		}
 		result.changes = append(result.changes, target)
 	}
-	funding, err := preimage(root, fundingPath, fundingHash)
+	funding, _, err := capture(root, fundingPath)
 	if err != nil {
 		return plan{}, err
 	}
@@ -514,24 +450,419 @@ func buildPlan(root *os.Root, p project) (plan, error) {
 	if p.owner != templateOwner {
 		funding.action = remove
 	}
-	// The module is the repeat guard and must change only after all other operations.
-	result.changes = slices.Insert(result.changes, len(result.changes)-1, funding)
+	// The repeat guard is published only after all other operations.
+	result.changes = append(result.changes, funding, module)
 	return result, nil
 }
 
-func preimage(root *os.Root, name, expected string) (change, error) {
-	if !digestPattern.MatchString(expected) {
-		return change{}, fmt.Errorf("invalid SHA-256 for %s", name)
+var (
+	moduleDirective = regexp.MustCompile(`^[ \t]*module(?:[ \t()\[\]{},]|//|/\*|$)`)
+	moduleBlock     = regexp.MustCompile(`^[ \t]*[a-z]+[ \t]*\([ \t]*$`)
+	moduleValue     = regexp.MustCompile(`^[ \t]*module[ \t]+(` + regexp.QuoteMeta(templateModule) + `)[ \t]*(?://.*)?$`)
+	repositoryURL   = regexp.MustCompile(`https://` + regexp.QuoteMeta(templateModule) + `[a-zA-Z0-9._%~-]*(?:/blob/master/)?`)
+	cloneDirectory  = regexp.MustCompile(`^([ \t]*cd[ \t]+)` + templateRepo + `([ \t]*)$`)
+	atxTitle        = regexp.MustCompile(`^( {0,3}#)([ \t]+|$)`)
+	atxSuffix       = regexp.MustCompile(`(?:[ \t]+#+)?[ \t]*$`)
+	nonParagraph    = regexp.MustCompile(`^ {0,3}(?:[#><]|[-+*](?:[ \t]|$)|[0-9]{1,9}[.)](?:[ \t]|$))`)
+	setextTitle     = regexp.MustCompile(`^ {0,3}=+[ \t]*$`)
+	fenceLine       = regexp.MustCompile("^ {0,3}(" + "`{3,}|~{3,})(.*)$")
+	tableRule       = regexp.MustCompile(`^[ \t]*\|?[ \t]*:?-+:?[ \t]*(?:\|[ \t]*:?-+:?[ \t]*)+\|?[ \t]*$`)
+	languageLink    = regexp.MustCompile(`\]\((?:docs/langs/(?:de|en|es|fr|zh)/README\.md|\.\./(?:de|en|es|fr|zh)/README\.md|\.\./\.\./\.\./README\.md)(?:[)#])`)
+	templateSetting = regexp.MustCompile(`^( {0,3}\|[ \t]*Template repository[ \t]*\|[ \t]*)(?:\\.|[^|\\])*?([ \t]*\|[ \t]*)$`)
+	protectionCell  = regexp.MustCompile(`^ {0,3}\|[^|]*\|[ \t]*Protect (master)[ \t]*\|[ \t]*Protect release tags(?:[ (]|\|)`)
+	markerComment   = regexp.MustCompile(`^ {0,3}<!--[ \t]*skeleton-only[ \t]*:`)
+	templateMarker  = regexp.MustCompile(`^ {0,3}<!--[ \t]*skeleton-only:(start|end)[ \t]*-->[ \t]*$`)
+	yamlKey         = regexp.MustCompile(`^ *([a-z_]+|'[a-z_]+'|"[a-z_]+")[ \t]*:[ \t]*(.*)$`)
+	branchValue     = regexp.MustCompile(`^\[[ \t]*(?:master|'master'|"master")[ \t]*\]([ \t]+#.*|[ \t]*)$`)
+)
+
+func lineBody(line string) string {
+	body, hasNewline := strings.CutSuffix(line, "\n")
+	if hasNewline {
+		body = strings.TrimSuffix(body, "\r")
 	}
-	data, mode, err := readFile(root, name, maxFile)
+	return body
+}
+
+func replaceModule(content, module string) (string, error) {
+	offset, start, end := 0, -1, 0
+	inBlock := false
+	for _, line := range strings.SplitAfter(content, "\n") {
+		body := lineBody(line)
+		if moduleDirective.MatchString(body) {
+			match := moduleValue.FindStringSubmatchIndex(body)
+			if inBlock || start >= 0 || match == nil {
+				return "", errors.New("go.mod must declare the original template module exactly once; use an uninitialized copy")
+			}
+			start, end = offset+match[2], offset+match[3]
+		}
+		code, _, _ := strings.Cut(body, "//")
+		switch {
+		case moduleBlock.MatchString(code):
+			inBlock = true
+		case strings.Trim(code, " \t") == ")":
+			inBlock = false
+		}
+		offset += len(line)
+	}
+	if start < 0 {
+		return "", errors.New("go.mod is missing the original template module directive")
+	}
+	return content[:start] + module + content[end:], nil
+}
+
+func replaceSampleImport(name, content, module string) (string, error) {
+	files := token.NewFileSet()
+	source, err := parser.ParseFile(files, name, content, parser.ImportsOnly)
 	if err != nil {
-		return change{}, fmt.Errorf("check %s: %w", name, err)
+		return "", err
 	}
-	digest := sha256.Sum256(data)
-	if hex.EncodeToString(digest[:]) != expected {
-		return change{}, fmt.Errorf("%s differs from the original template; use a pristine copy", name)
+	start, end := -1, 0
+	for _, spec := range source.Imports {
+		importPath, err := strconv.Unquote(spec.Path.Value)
+		if err != nil {
+			return "", err
+		}
+		if importPath != templateModule+"/example" {
+			continue
+		}
+		if start >= 0 {
+			return "", errors.New("duplicate template example import")
+		}
+		start = files.File(spec.Pos()).Offset(spec.Path.Pos())
+		// The path is one literal; leave both its delimiters and the alias intact.
+		end = start + len(spec.Path.Value)
+		if content[start] == '`' {
+			// The Go scanner strips carriage returns from raw literals.
+			end = start + 2 + strings.IndexByte(content[start+1:], '`')
+		}
 	}
-	return change{name: name, digest: digest, mode: mode}, nil
+	if start < 0 {
+		return "", errors.New("missing template example import")
+	}
+	return content[:start+1] + module + "/example" + content[end-1:], nil
+}
+
+// yamlChildren identifies direct mapping entries by indentation in the inline
+// trigger layout used here. Deeper entries cannot supply a trigger or filter.
+func yamlChildren(lines []string, parent int) map[string][]int {
+	children := make(map[string][]int)
+	indent := -1
+	if parent >= 0 {
+		indent = len(lineBody(lines[parent])) - len(strings.TrimLeft(lineBody(lines[parent]), " "))
+	}
+	childIndent := -1
+	if parent < 0 {
+		childIndent = 0
+	}
+	for i := parent + 1; i < len(lines); i++ {
+		body := lineBody(lines[i])
+		text := strings.TrimLeft(body, " ")
+		if strings.TrimSpace(text) == "" || strings.HasPrefix(text, "#") {
+			continue
+		}
+		depth := len(body) - len(text)
+		if depth <= indent {
+			break
+		}
+		if childIndent < 0 || depth < childIndent {
+			childIndent = depth
+			clear(children)
+		}
+		if depth != childIndent {
+			continue
+		}
+		if match := yamlKey.FindStringSubmatch(body); match != nil {
+			key := strings.Trim(match[1], `'"`)
+			children[key] = append(children[key], i)
+		}
+	}
+	return children
+}
+
+func replaceWorkflow(content, branch string) (string, error) {
+	lines := strings.SplitAfter(content, "\n")
+	on := yamlChildren(lines, -1)["on"]
+	if len(on) != 1 || !yamlBlockHeader(lines[on[0]]) {
+		return "", errors.New("expected one top-level on mapping")
+	}
+	triggers := yamlChildren(lines, on[0])
+	for _, name := range []string{"pull_request", "push"} {
+		trigger := triggers[name]
+		if len(trigger) != 1 || !yamlBlockHeader(lines[trigger[0]]) {
+			return "", fmt.Errorf("expected one %s trigger mapping under on", name)
+		}
+		filters := yamlChildren(lines, trigger[0])["branches"]
+		if len(filters) != 1 {
+			return "", fmt.Errorf("expected one branches filter under on.%s", name)
+		}
+		i := filters[0]
+		key := yamlKey.FindStringSubmatchIndex(lineBody(lines[i]))
+		value := branchValue.FindStringSubmatchIndex(lines[i][key[4]:key[5]])
+		if value == nil {
+			return "", fmt.Errorf("expected a single inline master branch under on.%s", name)
+		}
+		lines[i] = lines[i][:key[4]] + "['" + branch + "']" + lines[i][key[4]+value[2]:]
+	}
+	return strings.Join(lines, ""), nil
+}
+
+func yamlBlockHeader(line string) bool {
+	value := yamlKey.FindStringSubmatch(lineBody(line))[2]
+	return value == "" || strings.HasPrefix(value, "#")
+}
+
+// markdownFences tracks only top-level fenced examples. Their lines cannot
+// delimit template blocks or serve as headings, cover images or table rows.
+func markdownFences(lines []string) []bool {
+	fenced := make([]bool, len(lines))
+	var opening string
+	for i, line := range lines {
+		fenced[i] = opening != ""
+		match := fenceLine.FindStringSubmatch(lineBody(line))
+		if match == nil {
+			continue
+		}
+		if opening == "" {
+			if match[1][0] == '`' && strings.ContainsRune(match[2], '`') {
+				continue
+			}
+			opening = match[1]
+			fenced[i] = true
+		} else if strings.HasPrefix(match[1], opening) && strings.TrimSpace(match[2]) == "" {
+			opening = ""
+		}
+	}
+	return fenced
+}
+
+func blankLine(line string) bool { return strings.Trim(lineBody(line), " \t") == "" }
+
+func removeMarkdownBlock(lines []string, start, end int) []string {
+	if end < len(lines) {
+		switch {
+		case blankLine(lines[end]) && (start == 0 || blankLine(lines[start-1])):
+			end++
+		case start > 0 && !blankLine(lines[start-1]) && !blankLine(lines[end]):
+			// Keep adjacent paragraphs distinct when the block was their only separator.
+			previous := lines[start-1]
+			return slices.Replace(lines, start, end, previous[len(lineBody(previous)):])
+		}
+	}
+	return slices.Delete(lines, start, end)
+}
+
+func removeTemplateSections(lines []string) ([]string, error) {
+	type section struct{ start, end int }
+	var sections []section
+	start := -1
+	fenced := markdownFences(lines)
+	for i, line := range lines {
+		if fenced[i] {
+			continue
+		}
+		body := lineBody(line)
+		if !markerComment.MatchString(body) {
+			continue
+		}
+		match := templateMarker.FindStringSubmatch(body)
+		if match == nil {
+			return nil, errors.New("malformed skeleton-only marker")
+		}
+		switch match[1] {
+		case "start":
+			if start >= 0 {
+				return nil, errors.New("nested skeleton-only markers")
+			}
+			start = i
+		case "end":
+			if start < 0 {
+				return nil, errors.New("unmatched skeleton-only end marker")
+			}
+			sections = append(sections, section{start, i + 1})
+			start = -1
+		}
+	}
+	if start >= 0 {
+		return nil, errors.New("unmatched skeleton-only start marker")
+	}
+	for i := len(sections) - 1; i >= 0; i-- {
+		lines = removeMarkdownBlock(lines, sections[i].start, sections[i].end)
+	}
+	return lines, nil
+}
+
+func standaloneCover(line string, destination *regexp.Regexp) bool {
+	body := lineBody(line)
+	trimmed := strings.TrimLeft(body, " ")
+	if len(body)-len(trimmed) > 3 {
+		return false
+	}
+	body, ok := strings.CutPrefix(trimmed, "![")
+	if !ok {
+		return false
+	}
+	depth := 1
+	for i := 0; i < len(body); i++ {
+		switch body[i] {
+		case '\\':
+			i++
+		case '[':
+			depth++
+		case ']':
+			depth--
+			if depth == 0 {
+				return destination.MatchString(body[i+1:])
+			}
+		}
+	}
+	return false
+}
+
+func removeCover(lines []string, cover string) []string {
+	cover = regexp.QuoteMeta(cover)
+	destination := regexp.MustCompile(`^\([ \t]*(?:` + cover + `|<` + cover + `>)(?:[ \t]+(?:"[^"]*"|'[^']*'|\([^()]*\)))?[ \t]*\)[ \t]*$`)
+	fenced := markdownFences(lines)
+	for i := len(lines) - 1; i >= 0; i-- {
+		if fenced[i] || !standaloneCover(lines[i], destination) {
+			continue
+		}
+		start, end := i-1, i+1
+		for start >= 0 && blankLine(lines[start]) {
+			start--
+		}
+		for end < len(lines) && blankLine(lines[end]) {
+			end++
+		}
+		if start >= 0 && end < len(lines) &&
+			strings.TrimSpace(lines[start]) == "<!-- skeleton-cover:start -->" &&
+			strings.TrimSpace(lines[end]) == "<!-- skeleton-cover:end -->" {
+			lines = removeMarkdownBlock(lines, start, end+1)
+			i = start
+		} else {
+			lines = removeMarkdownBlock(lines, i, i+1)
+		}
+	}
+	return lines
+}
+
+func addReadmeMetadata(lines []string, p project) string {
+	first := slices.IndexFunc(lines, func(line string) bool { return !blankLine(line) })
+	title := markdown(p.display)
+	description := markdown(p.description)
+	newline := "\n"
+	if len(lines) > 0 && strings.HasSuffix(lines[0], "\r\n") {
+		newline = "\r\n"
+	}
+	if first < 0 {
+		return "# " + title + newline + newline + description + newline + strings.Join(lines, "")
+	}
+	body := lineBody(lines[first])
+	if eol := lines[first][len(body):]; eol != "" {
+		newline = eol
+	}
+	insert := first + 1
+	if match := atxTitle.FindStringSubmatch(body); match != nil {
+		prefix := match[0]
+		if match[2] == "" {
+			prefix += " "
+		}
+		suffix := atxSuffix.FindString(body[len(match[0]):])
+		lines[first] = prefix + title + suffix + newline
+	} else if first+1 < len(lines) && setextTitle.MatchString(lineBody(lines[first+1])) &&
+		!fenceLine.MatchString(body) && !nonParagraph.MatchString(body) &&
+		len(body)-len(strings.TrimLeft(body, " ")) <= 3 && !strings.HasPrefix(body, "\t") {
+		lines[first] = title + newline
+		insert++
+	} else {
+		return "# " + title + newline + newline + description + newline + newline + strings.Join(lines, "")
+	}
+	fenced := markdownFences(lines)
+	for i := insert + 1; i < len(lines); i++ {
+		if fenced[i-1] || fenced[i] || !strings.ContainsRune(lines[i-1], '|') || !tableRule.MatchString(lineBody(lines[i])) {
+			continue
+		}
+		end, selector := i+1, false
+		for end < len(lines) && !fenced[end] && strings.ContainsRune(lines[end], '|') {
+			selector = selector || languageLink.MatchString(lines[end])
+			end++
+		}
+		if selector {
+			insert = end
+			break
+		}
+	}
+	var addition strings.Builder
+	if !strings.HasSuffix(lines[insert-1], "\n") {
+		addition.WriteString(newline)
+	}
+	addition.WriteString(newline + description + newline)
+	if insert < len(lines) && !blankLine(lines[insert]) {
+		addition.WriteString(newline)
+	}
+	return strings.Join(slices.Insert(lines, insert, addition.String()), "")
+}
+
+func transform(name, content string, p project) (string, error) {
+	switch name {
+	case ".github/workflows/ci.yml":
+		return replaceWorkflow(content, p.branch)
+	case "example/repeat_test.go", "examples/repeat/main.go":
+		return replaceSampleImport(name, content, p.module())
+	}
+	base := path.Base(name)
+	lines := strings.SplitAfter(content, "\n")
+	switch base {
+	case "README.md", "AGENTS.md", "SECURITY.md", "getting-started.md":
+		var err error
+		lines, err = removeTemplateSections(lines)
+		if err != nil {
+			return "", err
+		}
+	}
+	if base == "README.md" {
+		cover := "docs/assets/" + templateRepo + "-readme-cover.png"
+		if name != base {
+			cover = "../../" + strings.TrimPrefix(cover, "docs/")
+		}
+		lines = removeCover(lines, cover)
+	}
+	var fenced []bool
+	if base == "getting-started.md" {
+		fenced = markdownFences(lines)
+	}
+	const oldURL = "https://" + templateModule
+	for i, line := range lines {
+		body := lineBody(line)
+		eol := line[len(body):]
+		body = repositoryURL.ReplaceAllStringFunc(body, func(link string) string {
+			switch link {
+			case oldURL + "/blob/master/":
+				return p.url() + "/blob/" + p.branch + "/"
+			case oldURL, oldURL + ".git":
+				return p.url() + link[len(oldURL):]
+			}
+			return link
+		})
+		if match := cloneDirectory.FindStringSubmatch(body); match != nil {
+			body = match[1] + p.repo + match[2]
+		}
+		if base == "getting-started.md" && !fenced[i] {
+			if match := templateSetting.FindStringSubmatch(body); match != nil {
+				body = match[1] + "OFF" + match[2]
+			}
+			if i+1 < len(lines) && tableRule.MatchString(lineBody(lines[i+1])) {
+				if match := protectionCell.FindStringSubmatchIndex(body); match != nil {
+					body = body[:match[2]] + p.branch + body[match[3]:]
+				}
+			}
+		}
+		lines[i] = body + eol
+	}
+	if base == "README.md" {
+		return addReadmeMetadata(lines, p), nil
+	}
+	return strings.Join(lines, ""), nil
 }
 
 func verifyPlan(root *os.Root, p project, original plan) error {
@@ -539,7 +870,7 @@ func verifyPlan(root *os.Root, p project, original plan) error {
 	if err != nil {
 		return fmt.Errorf("revalidate plan: %w", err)
 	}
-	if original.mapDigest != current.mapDigest || !slices.Equal(original.changes, current.changes) {
+	if !slices.Equal(original.changes, current.changes) {
 		return errors.New("initialization plan changed; inspect the template and preview again")
 	}
 	return nil
@@ -661,11 +992,14 @@ func applyPlan(root *os.Root, p project, plan plan, rename func(string, string) 
 				return fmt.Errorf("verify staging file for %s: %w", target.name, err)
 			}
 		}
-		current, err := preimage(root, target.name, hex.EncodeToString(target.digest[:]))
+		data, mode, err := readFile(root, target.name, maxFile)
 		if err != nil {
 			return fmt.Errorf("before publishing %s: %w", target.name, err)
 		}
-		if current.mode != target.mode {
+		if sha256.Sum256(data) != target.digest {
+			return fmt.Errorf("%s changed before publishing", target.name)
+		}
+		if mode != target.mode {
 			return fmt.Errorf("permissions changed before publishing %s", target.name)
 		}
 		if target.action == remove {

@@ -11,7 +11,7 @@ Aucune version stable n’est encore publiée ; les signalements concernent la b
 Les vulnérabilités peuvent affecter le contrat réel du code ou la chaîne d’approvisionnement (Go Modules, CI et sources).
 
 <!-- skeleton-only:start -->
-Le périmètre de sécurité du modèle comprend l’initialisation locale des fichiers et la chaîne d’approvisionnement (Go Modules, CI et sources). N’exécutez pas l’initialiseur dans une copie modifiée ou non fiable.
+Le périmètre de sécurité du modèle comprend l’initialisation locale des fichiers et la chaîne d’approvisionnement (Go Modules, CI et sources). Exécutez l’initialiseur uniquement dans une copie fiable du modèle destinée à un nouveau projet.
 <!-- skeleton-only:end -->
 
 ## Signaler une vulnérabilité

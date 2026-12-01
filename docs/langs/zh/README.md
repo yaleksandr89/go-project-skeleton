@@ -63,6 +63,40 @@ go build ./...
 
 `example.Repeat(value, count)` 将字符串重复 0 到 10 次（含端点）。超出范围时返回空字符串和错误。这是可替换的示例，而不是项目的业务逻辑。
 
+在仓库根目录运行演示程序。第一个参数为字符串，第二个参数为重复次数。
+
+```bash
+# 重复字符串三次
+go run ./examples/repeat "Hi" 3
+```
+
+```text
+HiHiHi
+```
+
+```bash
+# 重复字符串九次
+go run ./examples/repeat "Hi" 9
+```
+
+```text
+HiHiHiHiHiHiHiHiHi
+```
+
+```bash
+# 验证重复次数超出允许范围时的错误
+go run ./examples/repeat "Hi" 99
+```
+
+预期错误（退出码为 1）：
+
+```text
+Error: count must be between 0 and 10
+exit status 1
+```
+
+参数数量不是两个时，程序输出 `Usage: repeat <value> <count>`。重复次数不是整数时，程序输出 `Error: count must be an integer`。两种情况下退出码均为 1。
+
 ```bash
 # 检查示例
 go test ./example -run TestRepeat -v
