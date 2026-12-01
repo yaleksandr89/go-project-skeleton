@@ -75,9 +75,9 @@ Local-first с исходниками в индексе, но без перво�
 
 ```bash
 git rm --cached -- tools/initializer/main.go tools/initializer/initializer.go \
-  tools/initializer/initializer_test.go tools/initialization-map.json &&
+  tools/initializer/initializer_test.go &&
 rm -- tools/initializer/main.go tools/initializer/initializer.go \
-  tools/initializer/initializer_test.go tools/initialization-map.json &&
+  tools/initializer/initializer_test.go &&
 git rm --cached --ignore-unmatch -- docs/assets/go-project-skeleton-readme-cover.png &&
 if [ -f docs/assets/go-project-skeleton-readme-cover.png ]; then
   rm -- docs/assets/go-project-skeleton-readme-cover.png
@@ -88,7 +88,7 @@ GitHub-first с существующим начальным коммитом:
 
 ```bash
 git rm -- tools/initializer/main.go tools/initializer/initializer.go \
-  tools/initializer/initializer_test.go tools/initialization-map.json &&
+  tools/initializer/initializer_test.go &&
 git rm --ignore-unmatch -- docs/assets/go-project-skeleton-readme-cover.png
 ```
 

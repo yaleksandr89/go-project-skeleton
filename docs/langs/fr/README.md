@@ -63,6 +63,40 @@ go build ./...
 
 `example.Repeat(value, count)` répète une chaîne de 0 à 10 fois incluses. Hors intervalle, elle renvoie une chaîne vide et une erreur. Cet exemple est remplaçable et ne constitue pas la logique métier.
 
+Exécutez la démonstration depuis la racine du dépôt. Le premier argument est la chaîne et le second le nombre de répétitions.
+
+```bash
+# Répéter la chaîne trois fois
+go run ./examples/repeat "Hi" 3
+```
+
+```text
+HiHiHi
+```
+
+```bash
+# Répéter la chaîne neuf fois
+go run ./examples/repeat "Hi" 9
+```
+
+```text
+HiHiHiHiHiHiHiHiHi
+```
+
+```bash
+# Vérifier l’erreur lorsque le nombre est hors limites
+go run ./examples/repeat "Hi" 99
+```
+
+Erreur attendue (code de sortie 1) :
+
+```text
+Error: count must be between 0 and 10
+exit status 1
+```
+
+Si le nombre d’arguments diffère de deux, le programme affiche `Usage: repeat <value> <count>`. Si le nombre de répétitions n’est pas un entier, il affiche `Error: count must be an integer`. Dans les deux cas, le code de sortie est 1.
+
 ```bash
 # Vérifier l’exemple
 go test ./example -run TestRepeat -v

@@ -11,7 +11,7 @@ Es sind noch keine stabilen Releases veröffentlicht; Meldungen betreffen den ak
 Schwachstellen können den tatsächlichen Codevertrag oder die Lieferkette (Go Modules, CI und Quellcode) betreffen.
 
 <!-- skeleton-only:start -->
-Die Sicherheitsgrenze der Vorlage umfasst die lokale Dateiinitialisierung und die Lieferkette (Go Modules, CI und Quellcode). Führen Sie den Initializer nicht in einer nicht vertrauenswürdigen oder geänderten Kopie aus.
+Die Sicherheitsgrenze der Vorlage umfasst die lokale Dateiinitialisierung und die Lieferkette (Go Modules, CI und Quellcode). Führen Sie den Initializer nur in einer vertrauenswürdigen Kopie der Vorlage aus, die für ein neues Projekt bestimmt ist.
 <!-- skeleton-only:end -->
 
 ## Schwachstellen melden

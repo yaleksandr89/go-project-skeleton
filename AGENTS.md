@@ -2,7 +2,7 @@
 
 ## Purpose and compatibility
 
-- Standalone Go project, initially with a replaceable sample package `example`; no application entry point is supplied. Read actual code, tests and canonical Russian docs before changing the project.
+- Standalone Go project, initially with a replaceable sample package `example`; no application entry point is supplied at the root. The runnable demonstration in `examples/repeat` is replaceable example code. Read actual code, tests and canonical Russian docs before changing the project.
 - Minimum Go 1.26 (`go 1.26.0`); CI tests Go 1.26 and 1.27 on Linux and Windows. Development target Go 1.27, latest stable patch. Verify upstream before changing the target; support floor changes need owner approval.
 - Follow idiomatic Go and `gofmt`, explicit error handling, small packages, English identifiers and useful documentation. Exported identifiers use conventional Go doc comments. Prefer standard library and explicit dependencies; no speculative interfaces or framework integrations. No runtime dependencies by default. New dependencies need owner approval and evidence of necessity, source, maintenance, compatibility and security.
 - Choose HTTP/CLI, storage, queues, Docker, architecture and deployment only for actual project requirements. No hypothetical abstractions.
@@ -15,7 +15,7 @@
 <!-- skeleton-only:start -->
 ## Template lifecycle
 
-- `go-project-skeleton` is a GitHub template, not a published application or library. Initializer is local development tooling, with explicit file allowlist and original SHA-256 preimages. Reject invalid or repeated initialization, changed target files, unsafe paths and links before writing. No network, subprocesses, Git mutations or automatic self-removal. Support pristine ZIP and Git checkout, preview/apply and explicit interactive confirmation. Report partial writes; do not claim batch atomicity. Keep `tools/initialization-map.json` synchronized with exact covered source preimages and derived content. Remove initializer tooling and optional template cover through reviewed Git changes in derived projects only.
+- `go-project-skeleton` is a GitHub template, not a published application or library. The local initializer transforms current files from an explicit allowlist. Ordinary documentation edits require no checksum updates. Reject invalid or repeated initialization, unsafe paths and links; compare the planned file contents and permissions before publishing to avoid overwriting changes made during initialization. No network, subprocesses, Git mutations or automatic self-removal. Support ZIP and Git checkout, preview/apply and explicit interactive confirmation. Report partial writes; do not claim batch atomicity. Remove initializer tooling and optional template cover through reviewed Git changes in derived projects only.
 - `go test ./tools/initializer` runs initializer behavior tests; CI runs them as part of `go test ./...` and verifies the derived fixture. No additional CI job is required. No release or tag is required for template acceptance.
 <!-- skeleton-only:end -->
 

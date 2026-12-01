@@ -11,7 +11,7 @@ No stable releases are published yet; reports are accepted for the current defau
 Vulnerabilities may affect the actual code contract or the supply chain (Go Modules, CI and source).
 
 <!-- skeleton-only:start -->
-The template security boundary includes local file initialization and the supply chain (Go Modules, CI and source). Do not run the initializer in an untrusted or modified copy.
+The template security boundary includes local file initialization and the supply chain (Go Modules, CI and source). Run the initializer only in a trusted copy of the template intended for a new project.
 <!-- skeleton-only:end -->
 
 ## Reporting a vulnerability

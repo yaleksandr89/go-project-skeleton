@@ -11,7 +11,7 @@ Aún no hay versiones estables publicadas; se aceptan informes sobre la rama pri
 Las vulnerabilidades pueden afectar al contrato real del código o a la cadena de suministro (Go Modules, CI y código fuente).
 
 <!-- skeleton-only:start -->
-El límite de seguridad de la plantilla abarca la inicialización local de archivos y la cadena de suministro (Go Modules, CI y código fuente). No ejecute el inicializador en una copia modificada o no fiable.
+El límite de seguridad de la plantilla abarca la inicialización local de archivos y la cadena de suministro (Go Modules, CI y código fuente). Ejecute el inicializador solo en una copia de confianza de la plantilla destinada a un nuevo proyecto.
 <!-- skeleton-only:end -->
 
 ## Notificar una vulnerabilidad
